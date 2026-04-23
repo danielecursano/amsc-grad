@@ -51,6 +51,48 @@ int main() {
     {
         auto x = std::make_shared<Tensor<double>>(
                 Tensor<double>::Shape{1},
+                std::vector<double>{3.0},
+                true
+        );
+
+        auto y = x * x;
+        y->backward();
+        assert(approx(y->data[0], 9.0));
+        assert(approx(x->grad[0], 6.0));
+        assert(approx(x->hess[0], 2.0));
+    }
+
+    {
+        auto x = std::make_shared<Tensor<double>>(
+                Tensor<double>::Shape{1},
+                std::vector<double>{3.0},
+                true
+        );
+
+        auto y = pow(x * x, 2);
+        y->backward();
+        assert(approx(y->data[0], 81.0));
+        assert(approx(x->grad[0], 108.0));
+        assert(approx(x->hess[0], 108.0));
+    }
+
+    {
+        auto x = std::make_shared<Tensor<double>>(
+                Tensor<double>::Shape{1},
+                std::vector<double>{3.0},
+                true
+        );
+
+        auto y = pow(x + x, 2);
+        y->backward();
+        assert(approx(y->data[0], 36.0));
+        assert(approx(x->grad[0], 24.0));
+        assert(approx(x->hess[0], 8.0));
+    }
+
+    {
+        auto x = std::make_shared<Tensor<double>>(
+                Tensor<double>::Shape{1},
                 std::vector<double>{1.0},
                 true
         );

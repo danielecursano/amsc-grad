@@ -84,6 +84,12 @@ int main(int argc, char* argv[]) {
     GetPot parser("pinn_config.dat");
     GetPot cmd(argc, argv);
 
+    if (cmd.search("--help")) {
+        std::cout << "Usage: ./pinn [--epochs=<num_epochs>] [--lr=<learning_rate>] [--verbose]\n";
+        std::cout << "Additional parameters can be set in pinn_config.dat\n";
+        return 0;
+    }
+
     // Size of hidden layers in the nn
     size_t hidden_size = parser("hidden_size", 20);
 
@@ -99,9 +105,20 @@ int main(int argc, char* argv[]) {
     // Training parameters
     int epochs = cmd("--epochs", parser("epochs", 1000));
     T lr = cmd("--lr", parser("learning_rate", 2e-4));
+    T pde_fd_step = parser("pde_fd_step", 1e-3);
+
+    if (epochs <= 0) {
+        throw std::runtime_error("epochs must be positive");
+    }
+    if (lr <= 0) {
+        throw std::runtime_error("learning rate must be positive");
+    }
+    if (pde_fd_step <= 0) {
+        throw std::runtime_error("pde_fd_step must be positive");
+    }
 
     bool verbose = cmd.search("--verbose");
-    int OUTPUT_INTERVAL = verbose ? 1 : epochs / 10;
+    int OUTPUT_INTERVAL = verbose ? 1 : std::max(1, epochs / 10);
 
     std::cout << "========================================\n";
     std::cout << "Running 2D Laplace PINN problem\n";
@@ -123,7 +140,7 @@ int main(int argc, char* argv[]) {
 
     // Dataset
     // Collection points uniformly sampled in [-1, 1] x [-1, 1]
-    auto x = tensor::uniform<T>({N_collocation, 2}, -1.f, 1.f, true);
+    auto x = tensor::uniform<T>({N_collocation, 2}, -1.0 + pde_fd_step, 1.0 - pde_fd_step, false);
 
     size_t Nb_side = N_boundaries / 4;
     auto x_boundaries = tensor::uniform<T>({N_boundaries, 2}, -1.f, 1.f, false);
@@ -159,6 +176,18 @@ int main(int argc, char* argv[]) {
     auto mse_loss = [](auto pred, auto target) {
         return mean(pow(pred + (-1.)*target, 2));
     };
+    auto shifted_input = [](const TensorS<T>& input, size_t column, T delta) {
+        auto shifted = tensor::make_tensor<T>(input->shape, input->data, false);
+        const size_t rows = input->shape[0];
+        const size_t cols = input->shape[1];
+        if (column >= cols) {
+            throw std::runtime_error("shifted_input received an invalid column");
+        }
+        for (size_t i = 0; i < rows; ++i) {
+            shifted->data[i * cols + column] += delta;
+        }
+        return shifted;
+    };
 
     // Adam init
     T beta1 = 0.9, beta2 = 0.999, eps = 1e-8, weight_decay = 1e-3;
@@ -174,21 +203,19 @@ int main(int argc, char* argv[]) {
     // Training loop
     for (int epoch = 0; epoch < epochs; ++epoch) {
         optim.zero_grad();
-        x->zero_grad();
 
         auto perm = tensor::random_perm(N_collocation);
         x->permute_rows(perm);   // Permuting the rows of the train dataset
 
-        // Forward pass: computes u'(x)
-        auto pred = model(x);
-        pred->backward();
+        auto x_plus = shifted_input(x, 0, pde_fd_step);
+        auto x_minus = shifted_input(x, 0, -pde_fd_step);
+        auto y_plus = shifted_input(x, 1, pde_fd_step);
+        auto y_minus = shifted_input(x, 1, -pde_fd_step);
 
-        // Computes PDE_loss as: d^2 u' / dx^2 + d^2 u' / dy^2
-        auto laplacian = tensor::zeros<T>({N_collocation, 1}, false);
-        for (size_t i = 0; i < N_collocation; ++i)
-            laplacian->data[i] = x->hess[i*2] + x->hess[i*2+1];
-
-        auto pde_loss = mean(pow(laplacian, 2));
+        auto pred_center = model(x);
+        auto d2u_dx2 = (model(x_plus) + (-2.0) * pred_center + model(x_minus)) * (1.0 / (pde_fd_step * pde_fd_step));
+        auto d2u_dy2 = (model(y_plus) + (-2.0) * pred_center + model(y_minus)) * (1.0 / (pde_fd_step * pde_fd_step));
+        auto pde_loss = mean(pow(d2u_dx2 + d2u_dy2, 2));
         pde_loss->metadata.name = "pde_loss";
         
         // Boundary loss
@@ -204,7 +231,6 @@ int main(int argc, char* argv[]) {
         total_loss->metadata.name = "Total loss";
 
         // Backpropagation and parameter update
-        optim.zero_grad();
         total_loss->backward();
         optim.step();
 

@@ -37,6 +37,16 @@ namespace tensor::ops {
             );
 
             out->grad_fn = [a, b, out]() {
+                if (a.get() == b.get()) {
+                    if (a->requires_grad) {
+                        for (size_t i = 0; i < a->grad.size(); ++i) {
+                            a->grad[i] += T(2) * out->grad[i];
+                            a->hess[i] += T(4) * out->hess[i];
+                        }
+                    }
+                    return;
+                }
+
                 if (a->requires_grad) {
                     std::transform(a->grad.begin(), a->grad.end(), out->grad.begin(), a->grad.begin(),
                                    [](T x, T y) { return x + y; });
@@ -122,6 +132,17 @@ namespace tensor::ops {
             );
 
             out->grad_fn = [a, b, out]() {
+                if (a.get() == b.get()) {
+                    if (a->requires_grad) {
+                        for (size_t i = 0; i < a->grad.size(); ++i) {
+                            const T x = a->data[i];
+                            a->grad[i] += T(2) * out->grad[i] * x;
+                            a->hess[i] += T(4) * out->hess[i] * x * x + T(2) * out->grad[i];
+                        }
+                    }
+                    return;
+                }
+
                 if (a->requires_grad) {
                     for (size_t i = 0; i < a->grad.size(); ++i) {
                         a->grad[i] += out->grad[i] * b->data[i];

@@ -131,6 +131,8 @@ namespace tensor {
         std::vector<size_t> perm(n);
         for (size_t i = 0; i < n; ++i) perm[i] = i;
 
+        if (n < 2) return perm;
+
         auto& gen = global_rng();
         for (size_t i = n - 1; i > 0; --i) {
             std::uniform_int_distribution<size_t> dist(0, i);

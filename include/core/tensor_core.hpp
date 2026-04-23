@@ -172,6 +172,18 @@ struct Tensor : public std::enable_shared_from_this<Tensor<T>> {
         const shape_type N = shape[0];
         const shape_type M = shape[1];
 
+        if (perm.size() != N)
+            throw std::runtime_error("permute_rows expects a permutation with one entry per row");
+
+        std::vector<bool> seen(N, false);
+        for (auto idx: perm) {
+            if (idx >= N)
+                throw std::runtime_error("permute_rows received an out-of-range row index");
+            if (seen[idx])
+                throw std::runtime_error("permute_rows received duplicate row indices");
+            seen[idx] = true;
+        }
+
         std::vector<bool> visited(N, false);
         std::vector<T> temp_row(M);
 
